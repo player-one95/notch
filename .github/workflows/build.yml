@@ -51,7 +51,7 @@ jobs:
 
               <application
                   android:label="@string/app_name"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  android:theme="@style/AppTheme">
 
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
@@ -89,59 +89,316 @@ jobs:
 
           import android.app.Activity
           import android.content.Intent
+          import android.content.SharedPreferences
+          import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
           import android.os.Bundle
           import android.provider.Settings
-          import android.widget.*
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.SeekBar
+          import android.widget.Switch
+          import android.widget.TextView
+          import android.widget.Toast
+
+          private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+          private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
           class MainActivity : Activity() {
+
+              private lateinit var prefs: SharedPreferences
+              private lateinit var root: LinearLayout
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun rounded(color: Int, r: Int) = GradientDrawable().apply {
+                  setColor(color)
+                  cornerRadius = dp(r).toFloat()
+              }
+
+              private fun card(): LinearLayout {
+                  val c = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      background = rounded(Color.WHITE, 24)
+                      setPadding(dp(16), dp(14), dp(16), dp(14))
+                      elevation = dp(1).toFloat()
+                  }
+                  root.addView(c, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+                  return c
+              }
+
+              private fun sectionLabel(text: String) {
+                  root.addView(TextView(this).apply {
+                      this.text = text
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#7A7F8C"))
+                      setPadding(dp(8), dp(10), 0, dp(6))
+                  })
+              }
+
+              private fun iconRow(color: Int, emoji: String, small: String?, big: String, c: LinearLayout) {
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  row.addView(TextView(this).apply {
+                      text = emoji
+                      textSize = 22f
+                      gravity = Gravity.CENTER
+                      setTextColor(Color.WHITE)
+                      background = rounded(color, 14)
+                  }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                  val col = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(14), 0, 0, 0)
+                  }
+                  if (small != null) col.addView(TextView(this).apply {
+                      text = small
+                      textSize = 13f
+                      setTextColor(Color.parseColor("#7A7F8C"))
+                  })
+                  col.addView(TextView(this).apply {
+                      text = big
+                      textSize = 18f
+                      setTextColor(Color.BLACK)
+                      setTypeface(typeface, android.graphics.Typeface.BOLD)
+                  })
+                  row.addView(col)
+                  c.addView(row)
+              }
+
+              private fun circle(symbol: String, onClick: () -> Unit): TextView = TextView(this).apply {
+                  text = symbol
+                  textSize = 20f
+                  gravity = Gravity.CENTER
+                  setTextColor(Color.parseColor("#2F6FED"))
+                  background = GradientDrawable().apply {
+                      shape = GradientDrawable.OVAL
+                      setColor(Color.parseColor("#EEF0F5"))
+                  }
+                  layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+                  setOnClickListener { onClick() }
+              }
+
+              private fun slider(c: LinearLayout, label: String, key: String, min: Int, max: Int, def: Int) {
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(0, dp(4), 0, dp(4))
+                  }
+                  row.addView(TextView(this).apply {
+                      text = label
+                      textSize = 16f
+                      setTextColor(Color.BLACK)
+                  }, LinearLayout.LayoutParams(dp(88), WRAP))
+                  val sb = SeekBar(this)
+                  sb.max = max - min
+                  sb.progress = prefs.getInt(key, def) - min
+                  sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(s: SeekBar?, v: Int, u: Boolean) {
+                          prefs.edit().putInt(key, v + min).apply()
+                      }
+                      override fun onStartTrackingTouch(s: SeekBar?) {}
+                      override fun onStopTrackingTouch(s: SeekBar?) {}
+                  })
+                  row.addView(circle("−") { sb.progress = (sb.progress - 1).coerceAtLeast(0) })
+                  row.addView(sb, LinearLayout.LayoutParams(0, WRAP, 1f))
+                  row.addView(circle("+") { sb.progress = (sb.progress + 1).coerceAtMost(sb.max) })
+                  c.addView(row)
+              }
+
+              private fun switchRow(c: LinearLayout, label: String, key: String, def: Boolean, sub: String? = null) {
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(0, dp(6), 0, dp(6))
+                  }
+                  val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  col.addView(TextView(this).apply {
+                      text = label
+                      textSize = 16f
+                      setTextColor(Color.BLACK)
+                  })
+                  if (sub != null) col.addView(TextView(this).apply {
+                      text = sub
+                      textSize = 12f
+                      setTextColor(Color.parseColor("#7A7F8C"))
+                  })
+                  row.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
+                  row.addView(Switch(this).apply {
+                      isChecked = prefs.getBoolean(key, def)
+                      setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(key, v).apply() }
+                  })
+                  c.addView(row)
+              }
+
+              private fun chipRow(c: LinearLayout, key: String, labels: List<String>, def: Int) {
+                  val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  val chips = ArrayList<TextView>()
+                  fun paint() {
+                      val sel = prefs.getInt(key, def)
+                      chips.forEachIndexed { i, t ->
+                          val on = i == sel
+                          t.background = rounded(if (on) Color.parseColor("#2F6FED") else Color.parseColor("#EEF0F5"), 20)
+                          t.setTextColor(if (on) Color.WHITE else Color.BLACK)
+                      }
+                  }
+                  labels.forEachIndexed { i, l ->
+                      val t = TextView(this).apply {
+                          text = l
+                          textSize = 14f
+                          gravity = Gravity.CENTER
+                          setPadding(dp(14), dp(10), dp(14), dp(10))
+                          setOnClickListener {
+                              prefs.edit().putInt(key, i).apply()
+                              paint()
+                          }
+                      }
+                      chips.add(t)
+                      row.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(6) })
+                  }
+                  paint()
+                  c.addView(row)
+              }
+
+              private fun swatches(c: LinearLayout, key: String) {
+                  val colors = listOf("#000000", "#1C1C1E", "#0D47A1", "#4A148C", "#1B5E20", "#B71C1C")
+                  val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  val views = ArrayList<View>()
+                  fun paint() {
+                      val sel = prefs.getInt(key, Color.BLACK)
+                      views.forEachIndexed { i, v ->
+                          val col = Color.parseColor(colors[i])
+                          v.background = GradientDrawable().apply {
+                              shape = GradientDrawable.OVAL
+                              setColor(col)
+                              if (col == sel) setStroke(dp(3), Color.parseColor("#2F6FED"))
+                              else setStroke(dp(1), Color.parseColor("#CCCCCC"))
+                          }
+                      }
+                  }
+                  colors.forEachIndexed { i, hex ->
+                      val v = View(this)
+                      v.setOnClickListener {
+                          prefs.edit().putInt(key, Color.parseColor(hex)).apply()
+                          paint()
+                      }
+                      views.add(v)
+                      row.addView(v, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) })
+                  }
+                  paint()
+                  c.addView(row)
+              }
+
+              private fun bigBtn(text: String, color: Int, onClick: () -> Unit) {
+                  root.addView(TextView(this).apply {
+                      this.text = text
+                      textSize = 16f
+                      gravity = Gravity.CENTER
+                      setTextColor(Color.WHITE)
+                      setTypeface(typeface, android.graphics.Typeface.BOLD)
+                      background = rounded(color, 20)
+                      setPadding(dp(16), dp(16), dp(16), dp(16))
+                      setOnClickListener { onClick() }
+                  }, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(10) })
+              }
+
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
-                  val prefs = getSharedPreferences("notch", MODE_PRIVATE)
-                  val root = LinearLayout(this).apply {
+                  prefs = getSharedPreferences("notch", MODE_PRIVATE)
+                  root = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(48, 160, 48, 48)
+                      setPadding(dp(14), dp(48), dp(14), dp(40))
+                      setBackgroundColor(Color.parseColor("#F1F2F7"))
                   }
 
-                  fun slider(label: String, key: String, max: Int, def: Int) {
-                      root.addView(TextView(this).apply { text = label; textSize = 16f })
-                      root.addView(SeekBar(this).apply {
-                          this.max = max
-                          progress = prefs.getInt(key, def)
-                          setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                              override fun onProgressChanged(s: SeekBar?, v: Int, u: Boolean) {
-                                  prefs.edit().putInt(key, v).apply()
-                              }
-                              override fun onStartTrackingTouch(s: SeekBar?) {}
-                              override fun onStopTrackingTouch(s: SeekBar?) {}
-                          })
-                      })
+                  // üst başlık
+                  val top = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(6), 0, dp(6), dp(12))
                   }
-
-                  root.addView(Button(this).apply {
-                      text = "1) Erişilebilirlik ayarlarını aç"
-                      setOnClickListener {
-                          startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                      }
-                  })
-                  root.addView(Button(this).apply {
-                      text = "2) Bildirim erişimini aç"
-                      setOnClickListener {
-                          startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                      }
-                  })
-                  slider("Genişlik", "w", 300, 120)
-                  slider("Yükseklik", "h", 100, 34)
-                  slider("Yatay", "x", 200, 100)
-                  slider("Dikey", "y", 100, 10)
-                  slider("Yarıçap", "r", 60, 40)
-
-                  root.addView(Button(this).apply {
+                  top.addView(TextView(this).apply {
+                      text = "Ekran"
+                      textSize = 26f
+                      setTextColor(Color.BLACK)
+                      setTypeface(typeface, android.graphics.Typeface.BOLD)
+                  }, LinearLayout.LayoutParams(0, WRAP, 1f))
+                  top.addView(TextView(this).apply {
                       text = "Sıfırla"
-                      setOnClickListener { prefs.edit().clear().apply(); recreate() }
+                      textSize = 16f
+                      setTextColor(Color.parseColor("#2F6FED"))
+                      background = rounded(Color.parseColor("#E1E9FB"), 20)
+                      setPadding(dp(18), dp(10), dp(18), dp(10))
+                      setOnClickListener {
+                          prefs.edit().clear().apply()
+                          recreate()
+                      }
                   })
+                  root.addView(top)
+
+                  iconRow(Color.parseColor("#FF6B6B"), "↔", "Ayarla", "Çentik Görüntüleme Ayarları", card())
+
+                  bigBtn("1) Erişilebilirlik ayarlarını aç", Color.parseColor("#2F6FED")) {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+                  bigBtn("2) Bildirim erişimini aç", Color.parseColor("#21B36B")) {
+                      startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                  }
+                  bigBtn("Demoyu Oynat", Color.parseColor("#7C4DFF")) {
+                      val s = NotchService.instance
+                      if (s == null) Toast.makeText(this, "Önce erişilebilirlik servisini aç", Toast.LENGTH_LONG).show()
+                      else s.playDemo()
+                  }
+
+                  sectionLabel("STİL")
+                  chipRow(card(), "style", listOf("Hap", "Düz üst"), 0)
+
+                  sectionLabel("BOYUT")
+                  card().also {
+                      slider(it, "Genişlik", "w", 40, 300, 120)
+                      slider(it, "Yükseklik", "h", 20, 100, 34)
+                  }
+
+                  sectionLabel("POZİSYON")
+                  card().also {
+                      slider(it, "Yatay", "x", 0, 200, 100)
+                      slider(it, "Dikey", "y", 0, 100, 10)
+                  }
+
+                  sectionLabel("OTOMATİK ÇENTİK GENİŞLETME")
+                  switchRow(card(), "Aktif çentiği otomatik genişlet", "auto", true,
+                      "Müzik çalarken küçük göstergede biraz genişler.")
+
+                  sectionLabel("ÇENTİK TÜRÜNE GÖRE YARIÇAP")
+                  card().also {
+                      slider(it, "Küçük", "r", 0, 60, 40)
+                      slider(it, "Büyük", "r2", 0, 60, 36)
+                  }
+
+                  sectionLabel("BÜYÜK ÇENTİK MAKSİMUM GENİŞLİĞİ (%)")
+                  slider(card(), "Genişlik", "bw", 50, 100, 92)
+
+                  sectionLabel("ARKA PLAN RENGİ")
+                  swatches(card(), "bg")
+
+                  sectionLabel("ÇENTİK ANİMASYONU")
+                  chipRow(card(), "anim", listOf("Sıvı", "Zıplayan", "Su Damlası"), 0)
+
+                  sectionLabel("ÇENTİK KENARLIĞI")
+                  card().also {
+                      switchRow(it, "Küçük çentik kenarlığı", "bd1", false)
+                      switchRow(it, "Genişletilmiş çentik kenarlığı", "bd2", false)
+                  }
 
                   requestPermissions(arrayOf(android.Manifest.permission.ANSWER_PHONE_CALLS), 1)
-                  setContentView(ScrollView(this).apply { addView(root) })
+                  setContentView(ScrollView(this).apply {
+                      setBackgroundColor(Color.parseColor("#F1F2F7"))
+                      addView(root)
+                  })
               }
           }
           EOF_FILE
@@ -153,12 +410,22 @@ jobs:
           import android.accessibilityservice.AccessibilityService
           import android.animation.ValueAnimator
           import android.app.PendingIntent
+          import android.content.ComponentName
+          import android.content.Context
           import android.content.Intent
           import android.content.SharedPreferences
           import android.content.pm.PackageManager
+          import android.graphics.Canvas
           import android.graphics.Color
+          import android.graphics.Outline
+          import android.graphics.Paint
           import android.graphics.PixelFormat
+          import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
+          import android.media.MediaMetadata
+          import android.media.session.MediaController
+          import android.media.session.MediaSessionManager
+          import android.media.session.PlaybackState
           import android.os.Handler
           import android.os.Looper
           import android.telecom.TelecomManager
@@ -166,10 +433,70 @@ jobs:
           import android.view.Gravity
           import android.view.View
           import android.view.ViewGroup
+          import android.view.ViewOutlineProvider
           import android.view.WindowManager
           import android.view.accessibility.AccessibilityEvent
+          import android.view.animation.BounceInterpolator
+          import android.view.animation.LinearInterpolator
+          import android.view.animation.OvershootInterpolator
+          import android.widget.FrameLayout
+          import android.widget.ImageView
           import android.widget.LinearLayout
           import android.widget.TextView
+          import kotlin.math.sin
+
+          private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+          private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+          class WaveView(c: Context) : View(c) {
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  color = Color.parseColor("#29B6F6")
+                  strokeCap = Paint.Cap.ROUND
+              }
+              private val hs = FloatArray(5) { 0.35f }
+              private var va: ValueAnimator? = null
+
+              fun setActive(active: Boolean) {
+                  if (active && va == null) {
+                      va = ValueAnimator.ofFloat(0f, (2 * Math.PI).toFloat()).apply {
+                          duration = 900
+                          repeatCount = ValueAnimator.INFINITE
+                          interpolator = LinearInterpolator()
+                          addUpdateListener {
+                              val t = it.animatedValue as Float
+                              for (i in hs.indices) {
+                                  hs[i] = 0.5f + 0.45f * sin(t * (1 + i % 3) + i)
+                              }
+                              invalidate()
+                          }
+                          start()
+                      }
+                  } else if (!active) {
+                      va?.cancel()
+                      va = null
+                      for (i in hs.indices) hs[i] = 0.35f
+                      invalidate()
+                  }
+              }
+
+              override fun onDetachedFromWindow() {
+                  va?.cancel()
+                  va = null
+                  super.onDetachedFromWindow()
+              }
+
+              override fun onDraw(c: Canvas) {
+                  val n = hs.size
+                  val sw = width / (n * 2f)
+                  p.strokeWidth = sw
+                  val cy = height / 2f
+                  for (i in 0 until n) {
+                      val x = sw * (2 * i) + sw / 2f + sw / 2f
+                      val h = hs[i] * height
+                      c.drawLine(x, cy - h / 2f, x, cy + h / 2f, p)
+                  }
+              }
+          }
 
           class NotchService : AccessibilityService(),
               SharedPreferences.OnSharedPreferenceChangeListener {
@@ -179,31 +506,46 @@ jobs:
               private lateinit var wm: WindowManager
               private lateinit var prefs: SharedPreferences
               private lateinit var lp: WindowManager.LayoutParams
-              private var notch: View? = null
-              private var tv: TextView? = null
-              private var callView: View? = null
-              private val bg = GradientDrawable().apply { setColor(Color.BLACK) }
+              private lateinit var box: FrameLayout
+              private lateinit var musicRow: LinearLayout
+              private lateinit var artView: ImageView
+              private lateinit var wave: WaveView
+              private lateinit var notifBox: LinearLayout
+              private lateinit var nIcon: ImageView
+              private lateinit var nTitle: TextView
+              private lateinit var nText: TextView
+              private lateinit var nActions: LinearLayout
+
+              private val bgd = GradientDrawable()
               private val handler = Handler(Looper.getMainLooper())
-              private val collapseRun = Runnable { collapse() }
+              private val collapseRun = Runnable { showIdle() }
+              private var expanded = false
+              private var playing = false
+              private var anim: ValueAnimator? = null
+              private var callView: View? = null
+              private var controller: MediaController? = null
+              private var msm: MediaSessionManager? = null
+
+              private val sessionsListener =
+                  MediaSessionManager.OnActiveSessionsChangedListener { list -> pick(list) }
+
+              private val mediaCb = object : MediaController.Callback() {
+                  override fun onPlaybackStateChanged(state: PlaybackState?) { updateMusic() }
+                  override fun onMetadataChanged(metadata: MediaMetadata?) { updateMusic() }
+              }
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              // ---------- kurulum ----------
 
               override fun onServiceConnected() {
                   prefs = getSharedPreferences("notch", MODE_PRIVATE)
                   wm = getSystemService(WINDOW_SERVICE) as WindowManager
-
-                  tv = TextView(this).apply {
-                      background = bg
-                      setTextColor(Color.WHITE)
-                      textSize = 14f
-                      maxLines = 2
-                      ellipsize = TextUtils.TruncateAt.END
-                      gravity = Gravity.CENTER_VERTICAL
-                      setPadding(48, 0, 48, 0)
-                  }
-                  notch = tv
+                  buildViews()
                   instance = this
 
                   lp = WindowManager.LayoutParams(
-                      100, 100,
+                      dp(120), dp(34),
                       WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                           WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -215,67 +557,273 @@ jobs:
                       layoutInDisplayCutoutMode =
                           WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                   }
-                  applyPrefs()
-                  wm.addView(notch, lp)
+                  refresh()
+                  wm.addView(box, lp)
                   prefs.registerOnSharedPreferenceChangeListener(this)
+                  setupMusic()
               }
 
-              private fun applyPrefs() {
-                  val d = resources.displayMetrics.density
-                  lp.width = (prefs.getInt("w", 120) * d).toInt()
-                  lp.height = (prefs.getInt("h", 34) * d).toInt()
-                  lp.x = ((prefs.getInt("x", 100) - 100) * 3 * d).toInt()
-                  lp.y = (prefs.getInt("y", 10) * d).toInt()
-                  bg.cornerRadius = prefs.getInt("r", 40) * d
+              private fun buildViews() {
+                  box = FrameLayout(this)
+                  box.background = bgd
+
+                  // müzik satırı
+                  musicRow = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(8), 0, dp(14), 0)
+                      visibility = View.GONE
+                  }
+                  artView = ImageView(this).apply {
+                      scaleType = ImageView.ScaleType.CENTER_CROP
+                      setBackgroundColor(Color.parseColor("#444444"))
+                      clipToOutline = true
+                      outlineProvider = object : ViewOutlineProvider() {
+                          override fun getOutline(view: View, outline: Outline) {
+                              outline.setOval(0, 0, view.width, view.height)
+                          }
+                      }
+                  }
+                  musicRow.addView(artView, LinearLayout.LayoutParams(dp(26), dp(26)))
+                  musicRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                  wave = WaveView(this)
+                  musicRow.addView(wave, LinearLayout.LayoutParams(dp(28), dp(20)))
+                  box.addView(musicRow, FrameLayout.LayoutParams(MATCH, MATCH))
+
+                  // bildirim kutusu
+                  notifBox = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(16), dp(14), dp(16), dp(12))
+                      visibility = View.GONE
+                  }
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  nIcon = ImageView(this).apply {
+                      clipToOutline = true
+                      outlineProvider = object : ViewOutlineProvider() {
+                          override fun getOutline(view: View, outline: Outline) {
+                              outline.setRoundRect(0, 0, view.width, view.height, dp(10).toFloat())
+                          }
+                      }
+                  }
+                  header.addView(nIcon, LinearLayout.LayoutParams(dp(42), dp(42)))
+                  val col = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(12), 0, 0, 0)
+                  }
+                  nTitle = TextView(this).apply {
+                      setTextColor(Color.WHITE)
+                      textSize = 16f
+                      setTypeface(typeface, android.graphics.Typeface.BOLD)
+                      maxLines = 1
+                      ellipsize = TextUtils.TruncateAt.END
+                  }
+                  nText = TextView(this).apply {
+                      setTextColor(Color.parseColor("#BBBBBB"))
+                      textSize = 14f
+                      maxLines = 2
+                      ellipsize = TextUtils.TruncateAt.END
+                  }
+                  col.addView(nTitle)
+                  col.addView(nText)
+                  header.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
+                  notifBox.addView(header)
+                  nActions = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                  }
+                  notifBox.addView(nActions, LinearLayout.LayoutParams(MATCH, WRAP).apply {
+                      topMargin = dp(10)
+                  })
+                  box.addView(notifBox, FrameLayout.LayoutParams(MATCH, MATCH))
+              }
+
+              // ---------- görünüm ----------
+
+              private fun applyBg(big: Boolean) {
+                  val r = dp(prefs.getInt(if (big) "r2" else "r", if (big) 36 else 40)).toFloat()
+                  bgd.setColor(prefs.getInt("bg", Color.BLACK))
+                  if (prefs.getInt("style", 0) == 1) {
+                      bgd.cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+                  } else {
+                      bgd.cornerRadius = r
+                  }
+                  val border = prefs.getBoolean(if (big) "bd2" else "bd1", false)
+                  if (border) bgd.setStroke(dp(2), Color.parseColor("#99FFFFFF"))
+                  else bgd.setStroke(0, Color.TRANSPARENT)
+              }
+
+              private fun idleWidth(): Int {
+                  val base = dp(prefs.getInt("w", 120))
+                  return if (playing && prefs.getBoolean("auto", true)) (base * 1.5f).toInt() else base
+              }
+
+              private fun posX(): Int = ((prefs.getInt("x", 100) - 100) * 3 * resources.displayMetrics.density).toInt()
+              private fun posY(): Int = dp(prefs.getInt("y", 10))
+
+              private fun update() {
+                  try { wm.updateViewLayout(box, lp) } catch (_: Exception) {}
+              }
+
+              private fun refresh() {
+                  if (!::box.isInitialized || !::lp.isInitialized) return
+                  if (expanded) {
+                      applyBg(true)
+                  } else {
+                      lp.width = idleWidth()
+                      lp.height = dp(prefs.getInt("h", 34))
+                      lp.x = posX()
+                      lp.y = posY()
+                      applyBg(false)
+                  }
+                  update()
               }
 
               override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
-                  applyPrefs()
-                  try { wm.updateViewLayout(notch, lp) } catch (_: Exception) {}
+                  refresh()
               }
 
-              fun showNotification(title: String, text: String, pi: PendingIntent?) {
-                  handler.post {
-                      val d = resources.displayMetrics.density
-                      val w = (resources.displayMetrics.widthPixels * 0.9).toInt()
-                      val h = (72 * d).toInt()
-                      tv?.text = "$title\n$text"
-                      tv?.setOnClickListener {
-                          try { pi?.send() } catch (_: Exception) {}
-                          collapse()
+              private fun animateSize(tw: Int, th: Int) {
+                  anim?.cancel()
+                  val w0 = lp.width
+                  val h0 = lp.height
+                  anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                      duration = 350
+                      interpolator = when (prefs.getInt("anim", 0)) {
+                          1 -> BounceInterpolator()
+                          2 -> OvershootInterpolator(2.5f)
+                          else -> OvershootInterpolator(0.9f)
                       }
-                      lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                      lp.x = 0
-                      bg.cornerRadius = 36 * d
-                      val w0 = lp.width
-                      val h0 = lp.height
-                      ValueAnimator.ofFloat(0f, 1f).apply {
-                          duration = 300
-                          interpolator = android.view.animation.OvershootInterpolator(0.8f)
-                          addUpdateListener {
-                              val f = it.animatedValue as Float
-                              lp.width = (w0 + (w - w0) * f).toInt()
-                              lp.height = (h0 + (h - h0) * f).toInt()
-                              try { wm.updateViewLayout(notch, lp) } catch (_: Exception) {}
-                          }
-                          start()
+                      addUpdateListener {
+                          val f = it.animatedValue as Float
+                          lp.width = (w0 + (tw - w0) * f).toInt().coerceAtLeast(1)
+                          lp.height = (h0 + (th - h0) * f).toInt().coerceAtLeast(1)
+                          update()
                       }
-                      handler.removeCallbacks(collapseRun)
-                      handler.postDelayed(collapseRun, 5000)
+                      start()
                   }
               }
 
-              private fun collapse() {
-                  tv?.text = ""
-                  tv?.setOnClickListener(null)
+              private fun showIdle() {
+                  handler.removeCallbacks(collapseRun)
+                  expanded = false
+                  notifBox.visibility = View.GONE
+                  musicRow.visibility = if (playing) View.VISIBLE else View.GONE
+                  box.setOnClickListener(null)
+                  box.isClickable = false
                   lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                  applyPrefs()
-                  try { wm.updateViewLayout(notch, lp) } catch (_: Exception) {}
+                  lp.x = posX()
+                  lp.y = posY()
+                  applyBg(false)
+                  animateSize(idleWidth(), dp(prefs.getInt("h", 34)))
               }
 
+              private fun pillBtn(label: String, onClick: () -> Unit): TextView {
+                  return TextView(this).apply {
+                      text = label
+                      textSize = 13f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      setPadding(dp(16), dp(8), dp(16), dp(8))
+                      background = GradientDrawable().apply {
+                          setColor(Color.parseColor("#33FFFFFF"))
+                          cornerRadius = dp(20).toFloat()
+                      }
+                      layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(8) }
+                      setOnClickListener { onClick() }
+                  }
+              }
+
+              // ---------- bildirim ----------
+
+              fun showNotification(
+                  title: String,
+                  text: String,
+                  icon: Drawable?,
+                  pi: PendingIntent?,
+                  actions: List<Pair<String, PendingIntent>>,
+                  dismiss: () -> Unit
+              ) {
+                  handler.post {
+                      nIcon.setImageDrawable(icon)
+                      nTitle.text = title
+                      nText.text = text
+                      nActions.removeAllViews()
+                      actions.forEach { (label, intent) ->
+                          nActions.addView(pillBtn(label) {
+                              try { intent.send() } catch (_: Exception) {}
+                              showIdle()
+                          })
+                      }
+                      nActions.addView(pillBtn("Temizle") {
+                          dismiss()
+                          showIdle()
+                      })
+                      box.setOnClickListener {
+                          try { pi?.send() } catch (_: Exception) {}
+                          showIdle()
+                      }
+                      expanded = true
+                      musicRow.visibility = View.GONE
+                      notifBox.visibility = View.VISIBLE
+                      lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                      lp.x = 0
+                      lp.y = posY()
+                      applyBg(true)
+                      val w = (resources.displayMetrics.widthPixels * prefs.getInt("bw", 92) / 100f).toInt()
+                      animateSize(w, dp(132))
+                      handler.removeCallbacks(collapseRun)
+                      handler.postDelayed(collapseRun, 6000)
+                  }
+              }
+
+              fun playDemo() {
+                  showNotification(
+                      "Bildirim Başlığı", "Lorem Ipsum is simply dummy text.",
+                      null, null, emptyList()
+                  ) {}
+              }
+
+              // ---------- müzik ----------
+
+              fun setupMusic() {
+                  handler.post {
+                      try {
+                          val cn = ComponentName(this, NotifListener::class.java)
+                          val m = getSystemService(MediaSessionManager::class.java)
+                          msm = m
+                          try { m.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
+                          m.addOnActiveSessionsChangedListener(sessionsListener, cn)
+                          pick(m.getActiveSessions(cn))
+                      } catch (_: SecurityException) {
+                      } catch (_: Exception) {}
+                  }
+              }
+
+              private fun pick(list: List<MediaController>?) {
+                  try { controller?.unregisterCallback(mediaCb) } catch (_: Exception) {}
+                  controller = list?.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+                      ?: list?.firstOrNull()
+                  controller?.registerCallback(mediaCb, handler)
+                  updateMusic()
+              }
+
+              private fun updateMusic() {
+                  val c = controller
+                  playing = c?.playbackState?.state == PlaybackState.STATE_PLAYING
+                  val md = c?.metadata
+                  val bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                      ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                  artView.setImageBitmap(bmp)
+                  wave.setActive(playing)
+                  if (!expanded) showIdle()
+              }
+
+              // ---------- arama ----------
+
               private fun circleBtn(symbol: String, color: Int, onClick: () -> Unit): TextView {
-                  val d = resources.displayMetrics.density
-                  val size = (52 * d).toInt()
+                  val size = dp(52)
                   return TextView(this).apply {
                       text = symbol
                       textSize = 22f
@@ -286,7 +834,7 @@ jobs:
                           setColor(color)
                       }
                       layoutParams = LinearLayout.LayoutParams(size, size).apply {
-                          marginStart = (12 * d).toInt()
+                          marginStart = dp(12)
                       }
                       setOnClickListener { onClick() }
                   }
@@ -296,7 +844,6 @@ jobs:
               fun showCall(name: String) {
                   handler.post {
                       if (callView != null) return@post
-                      val d = resources.displayMetrics.density
 
                       val label = TextView(this).apply {
                           text = "Gelen arama\n$name"
@@ -304,7 +851,7 @@ jobs:
                           textSize = 16f
                           maxLines = 2
                           ellipsize = TextUtils.TruncateAt.END
-                          layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                          layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
                       }
                       val reject = circleBtn("✕", Color.parseColor("#E53935")) {
                           if (checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS)
@@ -321,13 +868,13 @@ jobs:
                           hideCall()
                       }
 
-                      val box = LinearLayout(this).apply {
+                      val cbox = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
                           gravity = Gravity.CENTER_VERTICAL
-                          setPadding((24 * d).toInt(), 0, (16 * d).toInt(), 0)
+                          setPadding(dp(24), 0, dp(16), 0)
                           background = GradientDrawable().apply {
                               setColor(Color.BLACK)
-                              cornerRadius = 40 * d
+                              cornerRadius = dp(40).toFloat()
                           }
                           addView(label)
                           addView(reject)
@@ -336,7 +883,7 @@ jobs:
 
                       val p = WindowManager.LayoutParams(
                           (resources.displayMetrics.widthPixels * 0.92).toInt(),
-                          (84 * d).toInt(),
+                          dp(84),
                           WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                           WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                               WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -345,12 +892,12 @@ jobs:
                           PixelFormat.TRANSLUCENT
                       ).apply {
                           gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                          y = (8 * d).toInt()
+                          y = dp(8)
                           layoutInDisplayCutoutMode =
                               WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                       }
-                      callView = box
-                      try { wm.addView(box, p) } catch (_: Exception) { callView = null }
+                      callView = cbox
+                      try { wm.addView(cbox, p) } catch (_: Exception) { callView = null }
                   }
               }
 
@@ -361,11 +908,16 @@ jobs:
                   }
               }
 
+              // ---------- yaşam döngüsü ----------
+
               override fun onUnbind(intent: Intent?): Boolean {
                   instance = null
                   hideCall()
+                  handler.removeCallbacksAndMessages(null)
                   try { prefs.unregisterOnSharedPreferenceChangeListener(this) } catch (_: Exception) {}
-                  try { wm.removeView(notch) } catch (_: Exception) {}
+                  try { controller?.unregisterCallback(mediaCb) } catch (_: Exception) {}
+                  try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
+                  try { wm.removeView(box) } catch (_: Exception) {}
                   return super.onUnbind(intent)
               }
 
@@ -390,9 +942,14 @@ jobs:
                       sbn.packageName.contains("dialer")
               }
 
+              override fun onListenerConnected() {
+                  NotchService.instance?.setupMusic()
+              }
+
               override fun onNotificationPosted(sbn: StatusBarNotification) {
                   if (sbn.packageName == packageName) return
-                  val e = sbn.notification.extras
+                  val n = sbn.notification
+                  val e = n.extras
                   val title = e.getCharSequence("android.title")?.toString() ?: return
 
                   if (isCall(sbn)) {
@@ -400,10 +957,19 @@ jobs:
                       return
                   }
                   if (sbn.isOngoing) return
+                  if (n.category == Notification.CATEGORY_TRANSPORT) return
+                  if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
                   val text = e.getCharSequence("android.text")?.toString() ?: ""
+                  val icon = try { packageManager.getApplicationIcon(sbn.packageName) } catch (_: Exception) { null }
+                  val acts = (n.actions ?: emptyArray())
+                      .filter { it.actionIntent != null && it.remoteInputs.isNullOrEmpty() }
+                      .take(2)
+                      .map { it.title.toString() to it.actionIntent }
+                  val key = sbn.key
                   NotchService.instance?.showNotification(
-                      title, text, sbn.notification.contentIntent
-                  )
+                      title, text, icon, n.contentIntent, acts
+                  ) { try { cancelNotification(key) } catch (_: Exception) {} }
               }
 
               override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -415,6 +981,16 @@ jobs:
           cat > Notch/app/src/main/res/values/strings.xml <<'EOF_FILE'
           <resources>
               <string name="app_name">Notch</string>
+          </resources>
+          EOF_FILE
+          mkdir -p $(dirname Notch/app/src/main/res/values/styles.xml)
+          cat > Notch/app/src/main/res/values/styles.xml <<'EOF_FILE'
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+                  <item name="android:colorAccent">#2F6FED</item>
+                  <item name="android:colorControlActivated">#2F6FED</item>
+                  <item name="android:windowBackground">@android:color/white</item>
+              </style>
           </resources>
           EOF_FILE
           mkdir -p $(dirname Notch/app/src/main/res/xml/notch_service.xml)
