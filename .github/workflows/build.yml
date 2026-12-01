@@ -515,11 +515,21 @@ jobs:
               private lateinit var nTitle: TextView
               private lateinit var nText: TextView
               private lateinit var nActions: LinearLayout
+              private lateinit var nTop: LinearLayout
+              private lateinit var nApp: TextView
+              private lateinit var nSpacer: View
+              private lateinit var nClear: TextView
 
               private val bgd = GradientDrawable()
+              private lateinit var card: FrameLayout
+              private var cardLp: WindowManager.LayoutParams? = null
+              private val cardBg = GradientDrawable()
+              private var cardShown = false
+              private var cardAnim: ValueAnimator? = null
               private val handler = Handler(Looper.getMainLooper())
               private val collapseRun = Runnable { showIdle() }
               private var expanded = false
+              private var mediaMode = false
               private var playing = false
               private var anim: ValueAnimator? = null
               private var callView: View? = null
@@ -593,10 +603,15 @@ jobs:
                   // bildirim kutusu
                   notifBox = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(dp(16), dp(14), dp(16), dp(12))
+                      setPadding(dp(20), 0, dp(20), dp(14))
                       visibility = View.GONE
                   }
-                  val header = LinearLayout(this).apply {
+                  // üst satır: solda uygulama, ortada kamera deliği boşluğu, sağda Temizle
+                  nTop = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  val left = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
                   }
@@ -604,18 +619,37 @@ jobs:
                       clipToOutline = true
                       outlineProvider = object : ViewOutlineProvider() {
                           override fun getOutline(view: View, outline: Outline) {
-                              outline.setRoundRect(0, 0, view.width, view.height, dp(10).toFloat())
+                              outline.setRoundRect(0, 0, view.width, view.height, dp(6).toFloat())
                           }
                       }
                   }
-                  header.addView(nIcon, LinearLayout.LayoutParams(dp(42), dp(42)))
-                  val col = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(12), 0, 0, 0)
+                  left.addView(nIcon, LinearLayout.LayoutParams(dp(22), dp(22)))
+                  nApp = TextView(this).apply {
+                      setTextColor(Color.parseColor("#BBBBBB"))
+                      textSize = 12f
+                      maxLines = 1
+                      ellipsize = TextUtils.TruncateAt.END
+                      setPadding(dp(8), 0, 0, 0)
                   }
+                  left.addView(nApp, LinearLayout.LayoutParams(0, WRAP, 1f))
+                  nTop.addView(left, LinearLayout.LayoutParams(0, MATCH, 1f))
+                  nSpacer = View(this)
+                  nTop.addView(nSpacer, LinearLayout.LayoutParams(dp(144), 1))
+                  val right = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                  }
+                  nClear = pillBtn("Temizle") {}
+                  (nClear.layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+                  nClear.setPadding(dp(12), dp(5), dp(12), dp(5))
+                  nClear.textSize = 12f
+                  right.addView(nClear)
+                  nTop.addView(right, LinearLayout.LayoutParams(0, MATCH, 1f))
+                  notifBox.addView(nTop, LinearLayout.LayoutParams(MATCH, dp(42)))
+
                   nTitle = TextView(this).apply {
                       setTextColor(Color.WHITE)
-                      textSize = 16f
+                      textSize = 17f
                       setTypeface(typeface, android.graphics.Typeface.BOLD)
                       maxLines = 1
                       ellipsize = TextUtils.TruncateAt.END
@@ -626,17 +660,17 @@ jobs:
                       maxLines = 2
                       ellipsize = TextUtils.TruncateAt.END
                   }
-                  col.addView(nTitle)
-                  col.addView(nText)
-                  header.addView(col, LinearLayout.LayoutParams(0, WRAP, 1f))
-                  notifBox.addView(header)
+                  notifBox.addView(nTitle)
+                  notifBox.addView(nText)
                   nActions = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                   }
                   notifBox.addView(nActions, LinearLayout.LayoutParams(MATCH, WRAP).apply {
                       topMargin = dp(10)
                   })
-                  box.addView(notifBox, FrameLayout.LayoutParams(MATCH, MATCH))
+                  card = FrameLayout(this)
+                  card.background = cardBg
+                  card.addView(notifBox, FrameLayout.LayoutParams(MATCH, MATCH))
               }
 
               // ---------- görünüm ----------
@@ -654,6 +688,45 @@ jobs:
                   else bgd.setStroke(0, Color.TRANSPARENT)
               }
 
+              private fun applyCardBg() {
+                  cardBg.setColor(prefs.getInt("bg", Color.BLACK))
+                  cardBg.cornerRadius = dp(prefs.getInt("r2", 36)).toFloat()
+                  if (prefs.getBoolean("bd2", false)) cardBg.setStroke(dp(2), Color.parseColor("#99FFFFFF"))
+                  else cardBg.setStroke(0, Color.TRANSPARENT)
+              }
+
+              private fun cardY(): Int = posY() + dp(prefs.getInt("h", 34)) + dp(8)
+
+              private fun hideCard() {
+                  cardAnim?.cancel()
+                  if (cardShown) {
+                      try { wm.removeView(card) } catch (_: Exception) {}
+                      cardShown = false
+                  }
+              }
+
+              private fun animateCard(tw: Int, th: Int) {
+                  val cl = cardLp ?: return
+                  cardAnim?.cancel()
+                  val w0 = cl.width
+                  val h0 = cl.height
+                  cardAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                      duration = 350
+                      interpolator = when (prefs.getInt("anim", 0)) {
+                          1 -> BounceInterpolator()
+                          2 -> OvershootInterpolator(2.5f)
+                          else -> OvershootInterpolator(0.9f)
+                      }
+                      addUpdateListener {
+                          val f = it.animatedValue as Float
+                          cl.width = (w0 + (tw - w0) * f).toInt().coerceAtLeast(1)
+                          cl.height = (h0 + (th - h0) * f).toInt().coerceAtLeast(1)
+                          try { wm.updateViewLayout(card, cl) } catch (_: Exception) {}
+                      }
+                      start()
+                  }
+              }
+
               private fun idleWidth(): Int {
                   val base = dp(prefs.getInt("w", 120))
                   return if (playing && prefs.getBoolean("auto", true)) (base * 1.5f).toInt() else base
@@ -668,16 +741,18 @@ jobs:
 
               private fun refresh() {
                   if (!::box.isInitialized || !::lp.isInitialized) return
-                  if (expanded) {
-                      applyBg(true)
-                  } else {
-                      lp.width = idleWidth()
-                      lp.height = dp(prefs.getInt("h", 34))
-                      lp.x = posX()
-                      lp.y = posY()
-                      applyBg(false)
-                  }
+                  lp.width = idleWidth()
+                  lp.height = dp(prefs.getInt("h", 34))
+                  lp.x = posX()
+                  lp.y = posY()
+                  applyBg(false)
                   update()
+                  val cl = cardLp
+                  if (cardShown && cl != null) {
+                      applyCardBg()
+                      cl.y = cardY()
+                      try { wm.updateViewLayout(card, cl) } catch (_: Exception) {}
+                  }
               }
 
               override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) {
@@ -707,12 +782,19 @@ jobs:
 
               private fun showIdle() {
                   handler.removeCallbacks(collapseRun)
+                  hideCard()
                   expanded = false
-                  notifBox.visibility = View.GONE
+                  mediaMode = false
                   musicRow.visibility = if (playing) View.VISIBLE else View.GONE
-                  box.setOnClickListener(null)
-                  box.isClickable = false
-                  lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                  val st = controller?.playbackState?.state
+                  if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_PAUSED) {
+                      box.setOnClickListener { if (expanded) showIdle() else showMediaPanel() }
+                      lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                  } else {
+                      box.setOnClickListener(null)
+                      box.isClickable = false
+                      lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                  }
                   lp.x = posX()
                   lp.y = posY()
                   applyBg(false)
@@ -741,12 +823,14 @@ jobs:
                   title: String,
                   text: String,
                   icon: Drawable?,
+                  appName: String,
                   pi: PendingIntent?,
                   actions: List<Pair<String, PendingIntent>>,
                   dismiss: () -> Unit
               ) {
                   handler.post {
                       nIcon.setImageDrawable(icon)
+                      nApp.text = appName
                       nTitle.text = title
                       nText.text = text
                       nActions.removeAllViews()
@@ -756,32 +840,120 @@ jobs:
                               showIdle()
                           })
                       }
-                      nActions.addView(pillBtn("Temizle") {
+                      nActions.visibility = if (actions.isEmpty()) View.GONE else View.VISIBLE
+                      nClear.setOnClickListener {
                           dismiss()
                           showIdle()
-                      })
-                      box.setOnClickListener {
+                      }
+                      card.setOnClickListener {
                           try { pi?.send() } catch (_: Exception) {}
                           showIdle()
                       }
-                      expanded = true
-                      musicRow.visibility = View.GONE
-                      notifBox.visibility = View.VISIBLE
-                      lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                      lp.x = 0
-                      lp.y = posY()
-                      applyBg(true)
-                      val w = (resources.displayMetrics.widthPixels * prefs.getInt("bw", 92) / 100f).toInt()
-                      animateSize(w, dp(132))
-                      handler.removeCallbacks(collapseRun)
-                      handler.postDelayed(collapseRun, 6000)
+
+                      mediaMode = false
+                      nClear.visibility = View.VISIBLE
+                      nActions.gravity = Gravity.START
+                      expandPanel()
+                  }
+              }
+
+              private fun expandPanel() {
+                  // kapsül (kamera deliği) olduğu gibi kalır, bildirim altında ayrı kart olarak açılır
+                  (nTop.layoutParams as LinearLayout.LayoutParams).height = dp(40)
+                  (nSpacer.layoutParams as LinearLayout.LayoutParams).width = 0
+
+                  expanded = true
+                  notifBox.visibility = View.VISIBLE
+                  val w = (resources.displayMetrics.widthPixels * prefs.getInt("bw", 92) / 100f).toInt()
+                  notifBox.measure(
+                      View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                      View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                  )
+                  val h = notifBox.measuredHeight
+                  applyCardBg()
+
+                  if (!cardShown) {
+                      val cl = WindowManager.LayoutParams(
+                          lp.width, dp(8),
+                          WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                              WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                              WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                              WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                          PixelFormat.TRANSLUCENT
+                      ).apply {
+                          gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                          layoutInDisplayCutoutMode =
+                              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                      }
+                      cardLp = cl
+                      cl.y = cardY()
+                      try { wm.addView(card, cl); cardShown = true } catch (_: Exception) { return }
+                  }
+                  cardLp?.y = cardY()
+                  animateCard(w, h)
+                  handler.removeCallbacks(collapseRun)
+                  handler.postDelayed(collapseRun, if (mediaMode) 8000L else 6000L)
+              }
+
+              // ---------- müzik paneli ----------
+
+              private fun touchMedia() {
+                  handler.removeCallbacks(collapseRun)
+                  handler.postDelayed(collapseRun, 8000L)
+              }
+
+              private fun fillMedia() {
+                  val c = controller ?: return
+                  val md = c.metadata
+                  val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "Bilinmeyen parça"
+                  val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                      ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: ""
+                  val bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                      ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                  val appName = try {
+                      packageManager.getApplicationLabel(
+                          packageManager.getApplicationInfo(c.packageName, 0)
+                      ).toString()
+                  } catch (_: Exception) { c.packageName }
+                  val isPlaying = c.playbackState?.state == PlaybackState.STATE_PLAYING
+
+                  if (bmp != null) nIcon.setImageBitmap(bmp) else nIcon.setImageDrawable(null)
+                  nApp.text = appName
+                  nTitle.text = title
+                  nText.text = artist
+                  nClear.visibility = View.GONE
+                  nActions.gravity = Gravity.CENTER_HORIZONTAL
+                  nActions.removeAllViews()
+                  fun ctl(sym: String, f: () -> Unit) = pillBtn(sym) {
+                      try { f() } catch (_: Exception) {}
+                      touchMedia()
+                  }.apply {
+                      textSize = 20f
+                      setPadding(dp(24), dp(6), dp(24), dp(6))
+                  }
+                  nActions.addView(ctl("⏮") { c.transportControls.skipToPrevious() })
+                  nActions.addView(ctl(if (isPlaying) "⏸" else "▶") {
+                      if (isPlaying) c.transportControls.pause() else c.transportControls.play()
+                  })
+                  nActions.addView(ctl("⏭") { c.transportControls.skipToNext() })
+                  nActions.visibility = View.VISIBLE
+              }
+
+              fun showMediaPanel() {
+                  handler.post {
+                      if (controller == null) return@post
+                      mediaMode = true
+                      fillMedia()
+                      card.setOnClickListener { showIdle() }
+                      expandPanel()
                   }
               }
 
               fun playDemo() {
                   showNotification(
                       "Bildirim Başlığı", "Lorem Ipsum is simply dummy text.",
-                      null, null, emptyList()
+                      null, "DEMO • şimdi", null, emptyList()
                   ) {}
               }
 
@@ -817,7 +989,13 @@ jobs:
                       ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
                   artView.setImageBitmap(bmp)
                   wave.setActive(playing)
-                  if (!expanded) showIdle()
+                  if (expanded) {
+                      musicRow.visibility = if (playing) View.VISIBLE else View.GONE
+                      animateSize(idleWidth(), dp(prefs.getInt("h", 34)))
+                      if (mediaMode) fillMedia()
+                  } else {
+                      showIdle()
+                  }
               }
 
               // ---------- arama ----------
@@ -867,20 +1045,18 @@ jobs:
                           }
                           hideCall()
                       }
-
                       val cbox = LinearLayout(this).apply {
                           orientation = LinearLayout.HORIZONTAL
                           gravity = Gravity.CENTER_VERTICAL
-                          setPadding(dp(24), 0, dp(16), 0)
+                          setPadding(dp(22), 0, dp(16), 0)
                           background = GradientDrawable().apply {
-                              setColor(Color.BLACK)
-                              cornerRadius = dp(40).toFloat()
+                              setColor(prefs.getInt("bg", Color.BLACK))
+                              cornerRadius = dp(prefs.getInt("r2", 36)).toFloat()
                           }
                           addView(label)
                           addView(reject)
                           addView(accept)
                       }
-
                       val p = WindowManager.LayoutParams(
                           (resources.displayMetrics.widthPixels * 0.92).toInt(),
                           dp(84),
@@ -892,7 +1068,7 @@ jobs:
                           PixelFormat.TRANSLUCENT
                       ).apply {
                           gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                          y = dp(8)
+                          y = cardY()
                           layoutInDisplayCutoutMode =
                               WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                       }
@@ -917,6 +1093,7 @@ jobs:
                   try { prefs.unregisterOnSharedPreferenceChangeListener(this) } catch (_: Exception) {}
                   try { controller?.unregisterCallback(mediaCb) } catch (_: Exception) {}
                   try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
+                  hideCard()
                   try { wm.removeView(box) } catch (_: Exception) {}
                   return super.onUnbind(intent)
               }
@@ -967,8 +1144,13 @@ jobs:
                       .take(2)
                       .map { it.title.toString() to it.actionIntent }
                   val key = sbn.key
+                  val appName = try {
+                      packageManager.getApplicationLabel(
+                          packageManager.getApplicationInfo(sbn.packageName, 0)
+                      ).toString()
+                  } catch (_: Exception) { sbn.packageName }
                   NotchService.instance?.showNotification(
-                      title, text, icon, n.contentIntent, acts
+                      title, text, icon, appName, n.contentIntent, acts
                   ) { try { cancelNotification(key) } catch (_: Exception) {} }
               }
 
