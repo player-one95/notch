@@ -48,6 +48,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
               <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
               <application
                   android:label="@string/app_name"
@@ -264,12 +265,15 @@ jobs:
                   c.addView(row)
               }
 
-              private fun swatches(c: LinearLayout, key: String) {
-                  val colors = listOf("#000000", "#1C1C1E", "#0D47A1", "#4A148C", "#1B5E20", "#B71C1C")
+              private fun swatches(
+                  c: LinearLayout, key: String,
+                  colors: List<String> = listOf("#000000", "#1C1C1E", "#0D47A1", "#4A148C", "#1B5E20", "#B71C1C"),
+                  def: Int = Color.BLACK
+              ) {
                   val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                   val views = ArrayList<View>()
                   fun paint() {
-                      val sel = prefs.getInt(key, Color.BLACK)
+                      val sel = prefs.getInt(key, def)
                       views.forEachIndexed { i, v ->
                           val col = Color.parseColor(colors[i])
                           v.background = GradientDrawable().apply {
@@ -370,8 +374,11 @@ jobs:
                   }
 
                   sectionLabel("OTOMATİK ÇENTİK GENİŞLETME")
-                  switchRow(card(), "Aktif çentiği otomatik genişlet", "auto", true,
-                      "Müzik çalarken küçük göstergede biraz genişler.")
+                  switchRow(card(), "Aktif çentiği otomatik genişlet", "auto", false,
+                      "Kapalıyken çentik her zaman sabit boyutta kalır.")
+
+                  sectionLabel("KAPSÜL İLE KART ARASI BOŞLUK")
+                  slider(card(), "Boşluk", "gap", 0, 20, 4)
 
                   sectionLabel("ÇENTİK TÜRÜNE GÖRE YARIÇAP")
                   card().also {
@@ -382,8 +389,13 @@ jobs:
                   sectionLabel("BÜYÜK ÇENTİK MAKSİMUM GENİŞLİĞİ (%)")
                   slider(card(), "Genişlik", "bw", 50, 100, 92)
 
-                  sectionLabel("ARKA PLAN RENGİ")
+                  sectionLabel("KAPSÜL RENGİ")
                   swatches(card(), "bg")
+
+                  sectionLabel("BİLDİRİM KARTI RENGİ")
+                  swatches(card(), "cbg",
+                      listOf("#3B2A20", "#4E342E", "#5D4037", "#6D4C41", "#2B1D16", "#000000"),
+                      Color.parseColor("#3B2A20"))
 
                   sectionLabel("ÇENTİK ANİMASYONU")
                   chipRow(card(), "anim", listOf("Sıvı", "Zıplayan", "Su Damlası"), 0)
@@ -393,6 +405,14 @@ jobs:
                       switchRow(it, "Küçük çentik kenarlığı", "bd1", false)
                       switchRow(it, "Genişletilmiş çentik kenarlığı", "bd2", false)
                   }
+
+                  sectionLabel("YATAY MOD")
+                  switchRow(card(), "Yatay modda göster", "land", true,
+                      "Yatay ve tam ekranda kapsül kamera deliğinde sabit kalır.")
+
+                  sectionLabel("OYUN MODU")
+                  switchRow(card(), "Oyun sırasında çentiği göster", "game", true,
+                      "Kapalıyken oyun açıkken kapsül gizlenir.")
 
                   requestPermissions(arrayOf(android.Manifest.permission.ANSWER_PHONE_CALLS), 1)
                   setContentView(ScrollView(this).apply {
@@ -414,23 +434,30 @@ jobs:
           import android.content.Context
           import android.content.Intent
           import android.content.SharedPreferences
+          import android.content.pm.ApplicationInfo
           import android.content.pm.PackageManager
+          import android.hardware.display.DisplayManager
           import android.graphics.Canvas
           import android.graphics.Color
           import android.graphics.Outline
           import android.graphics.Paint
+          import android.graphics.Path
           import android.graphics.PixelFormat
+          import android.graphics.Rect
           import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
           import android.media.MediaMetadata
           import android.media.session.MediaController
           import android.media.session.MediaSessionManager
           import android.media.session.PlaybackState
+          import android.os.Build
           import android.os.Handler
           import android.os.Looper
           import android.telecom.TelecomManager
           import android.text.TextUtils
+          import android.util.DisplayMetrics
           import android.view.Gravity
+          import android.view.Surface
           import android.view.View
           import android.view.ViewGroup
           import android.view.ViewOutlineProvider
@@ -498,6 +525,64 @@ jobs:
               }
           }
 
+          class MediaIcon(c: Context, private val type: Int) : View(c) {
+              // 0 = önceki, 1 = sonraki, 2 = oynat, 3 = duraklat
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val path = Path()
+
+              init { isClickable = true }
+
+              override fun setPressed(pressed: Boolean) {
+                  super.setPressed(pressed)
+                  alpha = if (pressed) 0.55f else 1f
+              }
+
+              override fun onDraw(c: Canvas) {
+                  val cx = width / 2f
+                  val cy = height / 2f
+                  val big = type >= 2
+                  if (big) {
+                      p.style = Paint.Style.FILL
+                      p.color = Color.WHITE
+                      c.drawCircle(cx, cy, minOf(cx, cy), p)
+                  }
+                  p.color = if (big) Color.BLACK else Color.WHITE
+                  val s = minOf(width, height) * (if (big) 0.2f else 0.19f)
+                  p.style = Paint.Style.FILL_AND_STROKE
+                  p.strokeJoin = Paint.Join.ROUND
+                  p.strokeWidth = s * 0.3f
+                  when (type) {
+                      2 -> {
+                          path.reset()
+                          path.moveTo(cx - s * 0.6f, cy - s * 1.1f)
+                          path.lineTo(cx + s * 1.1f, cy)
+                          path.lineTo(cx - s * 0.6f, cy + s * 1.1f)
+                          path.close()
+                          c.drawPath(path, p)
+                      }
+                      3 -> {
+                          val bw = s * 0.6f
+                          val gap = s * 0.55f
+                          val r = bw / 2f
+                          c.drawRoundRect(cx - gap / 2f - bw, cy - s, cx - gap / 2f, cy + s, r, r, p)
+                          c.drawRoundRect(cx + gap / 2f, cy - s, cx + gap / 2f + bw, cy + s, r, r, p)
+                      }
+                      else -> {
+                          c.save()
+                          if (type == 0) c.scale(-1f, 1f, cx, cy)
+                          path.reset()
+                          path.moveTo(cx - s * 1.1f, cy - s)
+                          path.lineTo(cx + s * 0.5f, cy)
+                          path.lineTo(cx - s * 1.1f, cy + s)
+                          path.close()
+                          c.drawPath(path, p)
+                          c.drawRoundRect(cx + s * 0.75f, cy - s, cx + s * 1.15f, cy + s, s * 0.2f, s * 0.2f, p)
+                          c.restore()
+                      }
+                  }
+              }
+          }
+
           class NotchService : AccessibilityService(),
               SharedPreferences.OnSharedPreferenceChangeListener {
 
@@ -530,8 +615,25 @@ jobs:
               private val collapseRun = Runnable { showIdle() }
               private var expanded = false
               private var mediaMode = false
+              private var inGame = false
+              private var absMode = false
+              private var lastRot = -1
+
+              private val displayListener = object : DisplayManager.DisplayListener {
+                  override fun onDisplayAdded(displayId: Int) {}
+                  override fun onDisplayRemoved(displayId: Int) {}
+                  override fun onDisplayChanged(displayId: Int) {
+                      val r = rotation()
+                      if (r != lastRot) {
+                          lastRot = r
+                          refresh()
+                      }
+                  }
+              }
               private var playing = false
               private var anim: ValueAnimator? = null
+              private var pTw = -1
+              private var pTh = -1
               private var callView: View? = null
               private var controller: MediaController? = null
               private var msm: MediaSessionManager? = null
@@ -567,9 +669,11 @@ jobs:
                       layoutInDisplayCutoutMode =
                           WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                   }
+                  lastRot = rotation()
                   refresh()
                   wm.addView(box, lp)
                   prefs.registerOnSharedPreferenceChangeListener(this)
+                  (getSystemService(DISPLAY_SERVICE) as DisplayManager).registerDisplayListener(displayListener, handler)
                   setupMusic()
               }
 
@@ -689,13 +793,13 @@ jobs:
               }
 
               private fun applyCardBg() {
-                  cardBg.setColor(prefs.getInt("bg", Color.BLACK))
+                  cardBg.setColor(prefs.getInt("cbg", Color.parseColor("#3B2A20")))
                   cardBg.cornerRadius = dp(prefs.getInt("r2", 36)).toFloat()
                   if (prefs.getBoolean("bd2", false)) cardBg.setStroke(dp(2), Color.parseColor("#99FFFFFF"))
                   else cardBg.setStroke(0, Color.TRANSPARENT)
               }
 
-              private fun cardY(): Int = posY() + dp(prefs.getInt("h", 34)) + dp(8)
+              private fun cardY(): Int = lp.y + dp(prefs.getInt("h", 34)) + dp(prefs.getInt("gap", 4))
 
               private fun hideCard() {
                   cardAnim?.cancel()
@@ -729,7 +833,7 @@ jobs:
 
               private fun idleWidth(): Int {
                   val base = dp(prefs.getInt("w", 120))
-                  return if (playing && prefs.getBoolean("auto", true)) (base * 1.5f).toInt() else base
+                  return if (playing && prefs.getBoolean("auto", false)) (base * 1.5f).toInt() else base
               }
 
               private fun posX(): Int = ((prefs.getInt("x", 100) - 100) * 3 * resources.displayMetrics.density).toInt()
@@ -739,18 +843,129 @@ jobs:
                   try { wm.updateViewLayout(box, lp) } catch (_: Exception) {}
               }
 
+              @Suppress("DEPRECATION")
+              private fun rotation(): Int = wm.defaultDisplay.rotation
+
+              private fun isLand(): Boolean {
+                  val r = rotation()
+                  return r == Surface.ROTATION_90 || r == Surface.ROTATION_270
+              }
+
+              private fun landShift(): Int {
+                  val v = ((prefs.getInt("x", 100) - 100) * 3 * resources.displayMetrics.density).toInt()
+                  return if (rotation() == Surface.ROTATION_90) -v else v
+              }
+
+              // yatayda kapsül, deliğin olduğu yan kenarda dikey hap olur
+              private fun pillTarget(): Pair<Int, Int> {
+                  val w = idleWidth()
+                  val h = dp(prefs.getInt("h", 34))
+                  return if (isLand()) Pair(h, w) else Pair(w, h)
+              }
+
+              @Suppress("DEPRECATION")
+              private fun cutoutRect(): Rect? {
+                  if (Build.VERSION.SDK_INT < 30) return null
+                  return try {
+                      wm.defaultDisplay.cutout?.boundingRects?.firstOrNull { !it.isEmpty }
+                  } catch (_: Exception) { null }
+              }
+
+              @Suppress("DEPRECATION")
+              private fun screenSize(): Pair<Int, Int> {
+                  val dm = DisplayMetrics()
+                  wm.defaultDisplay.getRealMetrics(dm)
+                  return Pair(dm.widthPixels, dm.heightPixels)
+              }
+
+              // kapsülü kamera deliğinin gerçek konumuna ortalar (dikeyde de yatayda da)
+              private fun applyPillPos() {
+                  val c = cutoutRect()
+                  val d = resources.displayMetrics.density
+                  val land = isLand()
+                  if (c != null) {
+                      absMode = true
+                      val left = rotation() == Surface.ROTATION_90
+                      val xs = (prefs.getInt("x", 100) - 100) * 3 * d
+                      val ys = (prefs.getInt("y", 10) - 10) * d
+                      val dx: Float
+                      val dy: Float
+                      if (land) {
+                          dx = if (left) ys else -ys
+                          dy = if (left) -xs else xs
+                      } else {
+                          dx = xs
+                          dy = ys
+                      }
+                      lp.gravity = Gravity.TOP or Gravity.LEFT
+                      lp.x = (c.exactCenterX() - lp.width / 2f + dx).toInt()
+                      lp.y = (c.exactCenterY() - lp.height / 2f + dy).toInt()
+                  } else {
+                      absMode = false
+                      if (land) {
+                          val left = rotation() == Surface.ROTATION_90
+                          lp.gravity = (if (left) Gravity.LEFT else Gravity.RIGHT) or Gravity.CENTER_VERTICAL
+                          lp.x = posY()
+                          lp.y = landShift()
+                      } else {
+                          lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                          lp.x = posX()
+                          lp.y = posY()
+                      }
+                  }
+              }
+
+              private fun applyCardPos(cl: WindowManager.LayoutParams) {
+                  val gap = dp(prefs.getInt("gap", 4))
+                  if (isLand()) {
+                      val left = rotation() == Surface.ROTATION_90
+                      val sz = screenSize()
+                      cl.gravity = (if (left) Gravity.LEFT else Gravity.RIGHT) or Gravity.CENTER_VERTICAL
+                      if (absMode) {
+                          val pillCy = lp.y + lp.height / 2
+                          cl.y = pillCy - sz.second / 2
+                          cl.x = if (left) lp.x + lp.width + gap else sz.first - lp.x + gap
+                      } else {
+                          cl.x = posY() + dp(prefs.getInt("h", 34)) + gap
+                          cl.y = landShift()
+                      }
+                  } else {
+                      cl.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                      cl.x = 0
+                      cl.y = cardY()
+                  }
+              }
+
+              private fun cardWidth(frac: Float): Int {
+                  val w = screenSize().first * frac
+                  return (if (isLand()) minOf(w, dp(440).toFloat()) else w).toInt()
+              }
+
+              private fun applyVisibility() {
+                  if (!::box.isInitialized) return
+                  val hide = (inGame && !prefs.getBoolean("game", true)) ||
+                      (isLand() && !prefs.getBoolean("land", true))
+                  box.visibility = if (hide) View.INVISIBLE else View.VISIBLE
+                  if (hide) hideCard()
+              }
+
               private fun refresh() {
                   if (!::box.isInitialized || !::lp.isInitialized) return
-                  lp.width = idleWidth()
-                  lp.height = dp(prefs.getInt("h", 34))
-                  lp.x = posX()
-                  lp.y = posY()
+                  anim?.cancel()
+                  val t = pillTarget()
+                  lp.width = t.first
+                  lp.height = t.second
+                  pTw = lp.width
+                  pTh = lp.height
+                  applyPillPos()
                   applyBg(false)
+                  musicRow.visibility = if (playing && !isLand()) View.VISIBLE else View.GONE
                   update()
+                  applyVisibility()
                   val cl = cardLp
                   if (cardShown && cl != null) {
+                      applyCardPos(cl)
                       applyCardBg()
-                      cl.y = cardY()
                       try { wm.updateViewLayout(card, cl) } catch (_: Exception) {}
                   }
               }
@@ -760,6 +975,9 @@ jobs:
               }
 
               private fun animateSize(tw: Int, th: Int) {
+                  if (tw == pTw && th == pTh) return
+                  pTw = tw
+                  pTh = th
                   anim?.cancel()
                   val w0 = lp.width
                   val h0 = lp.height
@@ -774,6 +992,7 @@ jobs:
                           val f = it.animatedValue as Float
                           lp.width = (w0 + (tw - w0) * f).toInt().coerceAtLeast(1)
                           lp.height = (h0 + (th - h0) * f).toInt().coerceAtLeast(1)
+                          applyPillPos()
                           update()
                       }
                       start()
@@ -785,7 +1004,7 @@ jobs:
                   hideCard()
                   expanded = false
                   mediaMode = false
-                  musicRow.visibility = if (playing) View.VISIBLE else View.GONE
+                  musicRow.visibility = if (playing && !isLand()) View.VISIBLE else View.GONE
                   val st = controller?.playbackState?.state
                   if (st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_PAUSED) {
                       box.setOnClickListener { if (expanded) showIdle() else showMediaPanel() }
@@ -795,10 +1014,9 @@ jobs:
                       box.isClickable = false
                       lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                   }
-                  lp.x = posX()
-                  lp.y = posY()
+                  applyPillPos()
                   applyBg(false)
-                  animateSize(idleWidth(), dp(prefs.getInt("h", 34)))
+                  pillTarget().let { animateSize(it.first, it.second) }
               }
 
               private fun pillBtn(label: String, onClick: () -> Unit): TextView {
@@ -864,7 +1082,7 @@ jobs:
 
                   expanded = true
                   notifBox.visibility = View.VISIBLE
-                  val w = (resources.displayMetrics.widthPixels * prefs.getInt("bw", 92) / 100f).toInt()
+                  val w = cardWidth(prefs.getInt("bw", 92) / 100f)
                   notifBox.measure(
                       View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                       View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
@@ -874,7 +1092,7 @@ jobs:
 
                   if (!cardShown) {
                       val cl = WindowManager.LayoutParams(
-                          lp.width, dp(8),
+                          if (isLand()) dp(8) else lp.width, if (isLand()) lp.height else dp(8),
                           WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                           WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                               WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -887,10 +1105,10 @@ jobs:
                               WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                       }
                       cardLp = cl
-                      cl.y = cardY()
+                      applyCardPos(cl)
                       try { wm.addView(card, cl); cardShown = true } catch (_: Exception) { return }
                   }
-                  cardLp?.y = cardY()
+                  cardLp?.let { applyCardPos(it) }
                   animateCard(w, h)
                   handler.removeCallbacks(collapseRun)
                   handler.postDelayed(collapseRun, if (mediaMode) 8000L else 6000L)
@@ -925,18 +1143,21 @@ jobs:
                   nClear.visibility = View.GONE
                   nActions.gravity = Gravity.CENTER_HORIZONTAL
                   nActions.removeAllViews()
-                  fun ctl(sym: String, f: () -> Unit) = pillBtn(sym) {
-                      try { f() } catch (_: Exception) {}
-                      touchMedia()
-                  }.apply {
-                      textSize = 20f
-                      setPadding(dp(24), dp(6), dp(24), dp(6))
+                  fun icon(type: Int, size: Int, f: () -> Unit): MediaIcon = MediaIcon(this, type).apply {
+                      layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)).apply {
+                          marginStart = dp(16)
+                          marginEnd = dp(16)
+                      }
+                      setOnClickListener {
+                          try { f() } catch (_: Exception) {}
+                          touchMedia()
+                      }
                   }
-                  nActions.addView(ctl("⏮") { c.transportControls.skipToPrevious() })
-                  nActions.addView(ctl(if (isPlaying) "⏸" else "▶") {
+                  nActions.addView(icon(0, 48) { c.transportControls.skipToPrevious() })
+                  nActions.addView(icon(if (isPlaying) 3 else 2, 60) {
                       if (isPlaying) c.transportControls.pause() else c.transportControls.play()
                   })
-                  nActions.addView(ctl("⏭") { c.transportControls.skipToNext() })
+                  nActions.addView(icon(1, 48) { c.transportControls.skipToNext() })
                   nActions.visibility = View.VISIBLE
               }
 
@@ -990,8 +1211,8 @@ jobs:
                   artView.setImageBitmap(bmp)
                   wave.setActive(playing)
                   if (expanded) {
-                      musicRow.visibility = if (playing) View.VISIBLE else View.GONE
-                      animateSize(idleWidth(), dp(prefs.getInt("h", 34)))
+                      musicRow.visibility = if (playing && !isLand()) View.VISIBLE else View.GONE
+                      pillTarget().let { animateSize(it.first, it.second) }
                       if (mediaMode) fillMedia()
                   } else {
                       showIdle()
@@ -1050,7 +1271,7 @@ jobs:
                           gravity = Gravity.CENTER_VERTICAL
                           setPadding(dp(22), 0, dp(16), 0)
                           background = GradientDrawable().apply {
-                              setColor(prefs.getInt("bg", Color.BLACK))
+                              setColor(prefs.getInt("cbg", Color.parseColor("#3B2A20")))
                               cornerRadius = dp(prefs.getInt("r2", 36)).toFloat()
                           }
                           addView(label)
@@ -1058,7 +1279,7 @@ jobs:
                           addView(accept)
                       }
                       val p = WindowManager.LayoutParams(
-                          (resources.displayMetrics.widthPixels * 0.92).toInt(),
+                          cardWidth(0.92f),
                           dp(84),
                           WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                           WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -1068,10 +1289,10 @@ jobs:
                           PixelFormat.TRANSLUCENT
                       ).apply {
                           gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                          y = cardY()
                           layoutInDisplayCutoutMode =
                               WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                       }
+                      applyCardPos(p)
                       callView = cbox
                       try { wm.addView(cbox, p) } catch (_: Exception) { callView = null }
                   }
@@ -1094,11 +1315,27 @@ jobs:
                   try { controller?.unregisterCallback(mediaCb) } catch (_: Exception) {}
                   try { msm?.removeOnActiveSessionsChangedListener(sessionsListener) } catch (_: Exception) {}
                   hideCard()
+                  try { (getSystemService(DISPLAY_SERVICE) as DisplayManager).unregisterDisplayListener(displayListener) } catch (_: Exception) {}
                   try { wm.removeView(box) } catch (_: Exception) {}
                   return super.onUnbind(intent)
               }
 
-              override fun onAccessibilityEvent(e: AccessibilityEvent?) {}
+              @Suppress("DEPRECATION")
+              override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+                  if (e == null || e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+                  val pkg = e.packageName?.toString() ?: return
+                  if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui" ||
+                      pkg.contains("inputmethod") || pkg.contains("keyboard")) return
+                  val game = try {
+                      val ai = packageManager.getApplicationInfo(pkg, 0)
+                      ai.category == ApplicationInfo.CATEGORY_GAME ||
+                          (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+                  } catch (_: Exception) { false }
+                  if (game != inGame) {
+                      inGame = game
+                      applyVisibility()
+                  }
+              }
               override fun onInterrupt() {}
           }
           EOF_FILE
