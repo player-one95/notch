@@ -49,6 +49,7 @@ jobs:
 
               <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
               <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+              <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
               <application
                   android:label="@string/app_name"
@@ -414,7 +415,10 @@ jobs:
                   switchRow(card(), "Oyun sırasında çentiği göster", "game", true,
                       "Kapalıyken oyun açıkken kapsül gizlenir.")
 
-                  requestPermissions(arrayOf(android.Manifest.permission.ANSWER_PHONE_CALLS), 1)
+                  requestPermissions(arrayOf(
+                      android.Manifest.permission.ANSWER_PHONE_CALLS,
+                      android.Manifest.permission.READ_PHONE_STATE
+                  ), 1)
                   setContentView(ScrollView(this).apply {
                       setBackgroundColor(Color.parseColor("#F1F2F7"))
                       addView(root)
@@ -1343,7 +1347,12 @@ jobs:
           cat > Notch/app/src/main/java/com/example/notch/NotifListener.kt <<'EOF_FILE'
           package com.example.notch
 
+          import android.Manifest
           import android.app.Notification
+          import android.content.pm.PackageManager
+          import android.os.Handler
+          import android.os.Looper
+          import android.telephony.TelephonyManager
           import android.service.notification.NotificationListenerService
           import android.service.notification.StatusBarNotification
 
@@ -1354,6 +1363,33 @@ jobs:
                   return n.category == Notification.CATEGORY_CALL ||
                       sbn.packageName.contains("incallui") ||
                       sbn.packageName.contains("dialer")
+              }
+
+              // Sadece telefon gerçekten çalıyorsa (gelen arama) true. Aramayı sen yapıyorsan false.
+              @Suppress("DEPRECATION")
+              private fun isRinging(n: Notification): Boolean {
+                  if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+                      try {
+                          return getSystemService(TelephonyManager::class.java).callState ==
+                              TelephonyManager.CALL_STATE_RINGING
+                      } catch (_: Exception) {}
+                  }
+                  // izin yoksa bildirimden tahmin et
+                  val type = n.extras.getInt("android.callType", 0)
+                  if (type != 0) return type == 1
+                  return n.fullScreenIntent != null
+              }
+
+              private fun handleCall(title: String, n: Notification) {
+                  if (isRinging(n)) {
+                      NotchService.instance?.showCall(title)
+                      return
+                  }
+                  NotchService.instance?.hideCall()
+                  // durum bilgisi bildirimden birkaç ms sonra gelebilir, bir kez daha bak
+                  Handler(Looper.getMainLooper()).postDelayed({
+                      if (isRinging(n)) NotchService.instance?.showCall(title)
+                  }, 400)
               }
 
               override fun onListenerConnected() {
@@ -1367,7 +1403,7 @@ jobs:
                   val title = e.getCharSequence("android.title")?.toString() ?: return
 
                   if (isCall(sbn)) {
-                      NotchService.instance?.showCall(title)
+                      handleCall(title, n)
                       return
                   }
                   if (sbn.isOngoing) return
